@@ -502,7 +502,7 @@
         </div>
         <div class="card hidden" id="laCard">
           <div class="r-leaveApprove"><label style="margin-top:0">Remark (compulsory for Reject)</label><input id="laRemark"></div>
-          <div class="r-leaveApprove"><label>Half-day leave (used only in firms where approved leave counts as a holiday)</label><select id="laHalf"><option value="Paid">Paid – counts as half a holiday</option><option value="Unpaid">Unpaid – counts as half a day absent</option></select></div>
+          <div class="r-leaveApprove"><label>Pay for the leave being approved (used only in firms where the leave setting is on)</label><select id="laPay"><option value="">Firm default</option><option value="Paid">Paid</option><option value="Unpaid">Unpaid (LWP)</option></select></div>
           <div class="row r-leaveApprove" style="margin:10px 0"><button class="btn sm in" id="laApprove">✓ Approve selected</button><button class="btn sm outb" id="laReject">✗ Reject selected</button></div>
           <div class="scroll" id="laList"></div>
         </div>
@@ -812,6 +812,8 @@
             <div class="muted" id="fDayHist"></div></div>
           <div class="subbox" style="margin-top:10px"><b>Approved leave as holiday</b> <span class="muted">(Super Admin only)</span>
             <div class="row"><div><label>Approved leave counts as a holiday</label><select id="fLvHol"><option value="">Same as main firm</option><option value="No">No – shown as leave</option><option value="Yes">Yes – from the date below</option></select></div><div><label>Applies from</label><input type="date" id="fLvHolFrom"></div></div>
+            <div class="row" style="margin-top:8px"><div><label>Approved leave is</label><select id="fLvUnp"><option value="">Same as main firm</option><option value="No">Paid (default)</option><option value="Yes">Unpaid (LWP) – from the date below</option></select></div><div><label>Unpaid applies from</label><input type="date" id="fLvUnpFrom"></div></div>
+            <div class="muted">Unpaid leave shows as LWP in the payment matrix and is not counted as a pay day; a weekly off between two unpaid leave days is also unpaid. The approver can still mark any single leave Paid or Unpaid. Months before the date do not change.</div>
             <div class="muted">Full-day approved leave is shown as a paid holiday (H) in the payment matrix. For a half-day leave the approver chooses Paid (half a holiday) or Unpaid (half a day absent). Months before the date do not change.</div></div>
           <div class="subbox" style="margin-top:10px"><b>Policy shown to this firm's staff</b> <span class="muted">(blank = main firm's policy)</span>
             <textarea id="fPolicy" rows="6" placeholder="One point on each line. Leave blank to use the main firm's policy."></textarea>
@@ -834,7 +836,7 @@
 /* ========= CONFIG: your Apps Script Web App URL (ends with /exec) ========= */
 const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbxNxOBL1h0AVLOfF6x1uAMLpDxzfzD3yAmJ57hT1DIrEyKhtz7F-oDQycnq-PXIYwID/exec';
 /* ========================================================================= */
-const APP_VERSION = '4.7';
+const APP_VERSION = '4.8';
 
 const $ = id => document.getElementById(id);
 const DEVICE_ID = (() => {
@@ -2400,7 +2402,19 @@ function monthStats(m, hol, pat){
   }
   return { wd, wo, holPaid, kinds };
 }
-function leaveHolNote(m){ const f = currentFirm().leaveHolFrom; return f && upto(m) >= f ? ' Approved leave is treated as a paid holiday from ' + f.split('-').reverse().join('-') + '.' : ''; }
+function firmOfEmp(emp, rep){ return (S.firms || []).find(f => f.code === homeOfEmp(emp, rep)) || S.firm || {}; }
+/** Approved leave days (within from..to) that are unpaid under the firm's setting or the approver's choice. */
+function unpaidLeave(emp, rep, from, to, hol, pat){
+  const f = firmOfEmp(emp, rep), def = f.leaveUnpaidFrom || '', feat = [f.leaveHolFrom, def].filter(Boolean).sort()[0] || ''; let n = 0;
+  ((rep && rep.leaves) || []).filter(l => l.empCode === emp && l.status === 'Approved' && l.from <= to && l.to >= from).forEach(l => {
+    const ex = l.pay || l.halfPay, start = ex === 'Unpaid' ? feat : (ex === 'Paid' ? '' : def);
+    if (!start) return;
+    if (l.days === 0.5) { if (l.from >= start && l.from >= from && l.from <= to) n += 0.5; return; }
+    const sp = leaveSpan(l.from, l.to, start > from ? start : from, to, hol, pat || patHome()); n += sp.w + sp.p;
+  });
+  return n;
+}
+function leaveHolNote(m){ const f = currentFirm().leaveHolFrom; const u = currentFirm().leaveUnpaidFrom; return (f && upto(m) >= f ? ' Approved leave is treated as a paid holiday from ' + f.split('-').reverse().join('-') + '.' : '') + (u && upto(m) >= u ? ' Approved leave is unpaid (LWP) from ' + u.split('-').reverse().join('-') + ' unless the approver marked it Paid.' : ''); }
 function presW(dates, ms){ let n = 0; dates.forEach(x => { const [a, b, c] = x.split('-'); if (ms.kinds[`${c}-${b}-${a}`] === 'W') n++; }); return n; }
 function patText(hist){
   const p = patternOn(hist, todayISO()), N = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
@@ -2436,29 +2450,31 @@ function buildAttSummary(m, sessions, rep){
     if (x.inFence === 'No' || x.outFence === 'No') o.outside++;
     if (!x.outTime) o.missing++;
   });
-  let T = { days:0, visits:0, hours:0, late:0, outside:0, missing:0, leave:0, early:0, noPerm:0, wo:0, pay:0 };
+  let T = { days:0, visits:0, hours:0, late:0, outside:0, missing:0, leave:0, early:0, noPerm:0, wo:0, pay:0, ul:0 };
   const showWO = Object.keys(by).some(k => /P/.test(patternOn(patOf(homeOfEmp(k, rep), rep).hist, upto(m))));
+  const showUL = Object.keys(by).some(k => { const f = firmOfEmp(k, rep); return f.leaveUnpaidFrom && upto(m) >= f.leaveUnpaidFrom; }), showPay = showWO || showUL;
   const ed = earlyDays(sessions, rep);
   const rows = Object.keys(by).sort((a,b) => by[a].name.localeCompare(by[b].name)).map((k, i) => {
     const o = by[k], late = hhmmToMin(timingFor(k, rep).lateAfter || '10:15'), lateDays = Object.values(o.firstIn).filter(t => hhmmToMin(t) > late).length;
     const eK = Object.keys(ed).filter(x => x.split('|')[0] === k), eNo = eK.filter(x => !ed[x].ok).length;
     T.early += eK.length; T.noPerm += eNo;
     const pat = patOf(homeOfEmp(k, rep), rep), ms = monthStats(m, hol, pat), lvr = leaveDays(k, rep.leaves, m.from, upto(m), hol, pat), lv = lvr.n;
-    const pw = presW(o.days, ms), wo = Math.max(0, ms.wo - lvr.p), pay = pw + lv + wo + ms.holPaid; T.wo += wo; T.pay += pay;
+    const pw = presW(o.days, ms), wo = Math.max(0, ms.wo - lvr.p), ul = unpaidLeave(k, rep, m.from, upto(m), hol, pat), pay = pw + lv + wo + ms.holPaid - ul; T.wo += wo; T.pay += pay; T.ul += ul;
     T.days += o.days.size; T.visits += o.visits; T.hours += o.hours; T.late += lateDays; T.outside += o.outside; T.missing += o.missing; T.leave += lv;
-    return `<tr><td>${i+1}</td><td>${esc(o.name)}<br><small>${esc(k)}</small></td><td class="num">${o.days.size}</td><td class="num">${lv}</td>${showWO ? `<td class="num">${wo}</td>` : ''}<td class="num">${Math.max(0, ms.wd - pw - (lv - lvr.p))}</td>${showWO ? `<td class="num">${pay}</td>` : ''}
+    return `<tr><td>${i+1}</td><td>${esc(o.name)}<br><small>${esc(k)}</small></td><td class="num">${o.days.size}</td><td class="num">${lv}</td>${showUL ? `<td class="num">${ul}</td>` : ''}${showWO ? `<td class="num">${wo}</td>` : ''}<td class="num">${Math.max(0, ms.wd - pw - (lv - lvr.p))}</td>${showPay ? `<td class="num">${pay}</td>` : ''}
       <td class="num">${o.visits}</td><td class="num">${o.hours.toFixed(2)}</td><td class="num">${o.days.size ? (o.hours / o.days.size).toFixed(2) : '–'}</td>
       <td class="num">${lateDays}</td><td class="num">${eK.length}${eNo ? ` <small style="color:#b00020">(${eNo} without permission)</small>` : ''}</td><td class="num">${o.outside}</td><td class="num">${o.missing}</td><td>${esc([...o.clients].join(', '))}</td></tr>`;
   }).join('');
   return letterhead('MONTHLY ATTENDANCE SUMMARY', `<b>Period:</b> ${esc(m.label)}`, `<b>Working days (excl. weekly offs and ${Object.keys(hol).length} holiday/s) to date:</b> ${wd}<br><b>Late after:</b> ${esc(currentFirm().lateAfter || S.firm.lateAfter || '10:15')} · <b>Early before:</b> ${esc(currentFirm().earlyBefore || S.firm.earlyBefore || '18:00')}${currentFirm().earlyBeforeSat && currentFirm().earlyBeforeSat !== currentFirm().earlyBefore ? ' (Sat ' + esc(currentFirm().earlyBeforeSat) + ')' : ''}`) +
-    `<table><tr><th>#</th><th>Staff</th><th>Days present</th><th>Approved leave</th>${showWO ? '<th>Paid weekly off</th>' : ''}<th>Days not accounted*</th>${showWO ? '<th>Payable days**</th>' : ''}<th>Visits</th><th>Total hours</th><th>Avg hrs / day</th><th>Late days</th><th>Early leaving days</th><th>Outside geo-fence</th><th>Missing check-out</th><th>Clients visited</th></tr>${rows}
-     <tr class="totrow"><td></td><td>Total</td><td class="num">${T.days}</td><td class="num">${T.leave}</td>${showWO ? `<td class="num">${T.wo}</td>` : ''}<td></td>${showWO ? `<td class="num">${T.pay}</td>` : ''}<td class="num">${T.visits}</td><td class="num">${T.hours.toFixed(2)}</td><td></td><td class="num">${T.late}</td><td class="num">${T.early}${T.noPerm ? ` <small>(${T.noPerm} w/o perm.)</small>` : ''}</td><td class="num">${T.outside}</td><td class="num">${T.missing}</td><td></td></tr></table>
-     <div class="small">* Working days (excluding weekly offs and firm holidays) with neither a punch nor approved leave.${showWO ? ' ** Payable days = days present on working days + approved leave + paid weekly offs + paid holidays.' : ''}${leaveHolNote(m)}${Object.keys(hol).length ? ' Holidays: ' + esc(rep.holidays.map(h => h.date + ' ' + h.name).join(', ')) + '.' : ''}</div>
+    `<table><tr><th>#</th><th>Staff</th><th>Days present</th><th>Approved leave</th>${showUL ? '<th>Of which unpaid</th>' : ''}${showWO ? '<th>Paid weekly off</th>' : ''}<th>Days not accounted*</th>${showPay ? '<th>Payable days**</th>' : ''}<th>Visits</th><th>Total hours</th><th>Avg hrs / day</th><th>Late days</th><th>Early leaving days</th><th>Outside geo-fence</th><th>Missing check-out</th><th>Clients visited</th></tr>${rows}
+     <tr class="totrow"><td></td><td>Total</td><td class="num">${T.days}</td><td class="num">${T.leave}</td>${showUL ? `<td class="num">${T.ul}</td>` : ''}${showWO ? `<td class="num">${T.wo}</td>` : ''}<td></td>${showPay ? `<td class="num">${T.pay}</td>` : ''}<td class="num">${T.visits}</td><td class="num">${T.hours.toFixed(2)}</td><td></td><td class="num">${T.late}</td><td class="num">${T.early}${T.noPerm ? ` <small>(${T.noPerm} w/o perm.)</small>` : ''}</td><td class="num">${T.outside}</td><td class="num">${T.missing}</td><td></td></tr></table>
+     <div class="small">* Working days (excluding weekly offs and firm holidays) with neither a punch nor approved leave.${showPay ? ' ** Payable days = days present on working days + approved leave + paid weekly offs + paid holidays, less unpaid leave.' : ''}${leaveHolNote(m)}${Object.keys(hol).length ? ' Holidays: ' + esc(rep.holidays.map(h => h.date + ' ' + h.name).join(', ')) + '.' : ''}</div>
      ${sigBlock()}` + genLine(true);
 }
 function buildAttDetail(m, sessions, rep){
   const hol = holSet(rep.holidays);
   const pat = patOf(homeOfEmp($('pStaff').value, rep), rep), ms = monthStats(m, hol, pat), lvr = leaveDays($('pStaff').value, rep.leaves, m.from, upto(m), hol, pat);
+  const ul = unpaidLeave($('pStaff').value, rep, m.from, upto(m), hol, pat);
   const st = S.staff.find(s => s.empCode === $('pStaff').value) || { name: $('pStaff').value, empCode: $('pStaff').value };
   const late = hhmmToMin(timingFor($('pStaff').value, rep).lateAfter || '10:15');
   let tot = 0; const days = new Set(), firstIn = {};
@@ -2476,7 +2492,7 @@ function buildAttDetail(m, sessions, rep){
       <td><small>${esc([x.flags, x.remarks].filter(Boolean).join('; '))}</small></td></tr>`;
   }).join('');
   return letterhead('ATTENDANCE & WORK REPORT', `<b>Staff:</b> ${esc(st.name)} (${esc(st.empCode)})<br><b>Period:</b> ${esc(m.label)}`,
-      `<b>Days present:</b> ${days.size} / ${ms.wd} working days<br><b>Approved leave:</b> ${lvr.n} · <b>Total hours:</b> ${tot.toFixed(2)}${/P/.test(patternOn(pat.hist, upto(m))) ? `<br><b>Paid weekly off:</b> ${Math.max(0, ms.wo - lvr.p)} · <b>Paid holidays:</b> ${ms.holPaid} · <b>Payable days:</b> ${presW(days, ms) + lvr.n + Math.max(0, ms.wo - lvr.p) + ms.holPaid}` : ''}`) +
+      `<b>Days present:</b> ${days.size} / ${ms.wd} working days<br><b>Approved leave:</b> ${lvr.n}${ul ? ` (unpaid: ${ul})` : ''} · <b>Total hours:</b> ${tot.toFixed(2)}${(/P/.test(patternOn(pat.hist, upto(m))) || ul > 0) ? `<br><b>Paid weekly off:</b> ${Math.max(0, ms.wo - lvr.p)} · <b>Paid holidays:</b> ${ms.holPaid} · <b>Payable days:</b> ${presW(days, ms) + lvr.n + Math.max(0, ms.wo - lvr.p) + ms.holPaid - ul}` : ''}`) +
     (sessions.length ? `<table><tr><th>#</th><th>Date</th><th>Client / Site</th><th>In</th><th>Out</th><th>Hours</th><th>Geo-fence</th><th>Work done</th><th>Flags / Remarks</th></tr>${rows}
       <tr class="totrow"><td></td><td colspan="4">Total</td><td class="num">${tot.toFixed(2)}</td><td colspan="3"></td></tr></table>` : '<p>No attendance recorded in this month.</p>') +
     ((rep.leaves || []).length || (rep.holidays || []).length ? `<p><b>Leave:</b> ${esc((rep.leaves || []).map(l => `${l.fromD}${l.toD !== l.fromD ? ' to ' + l.toD : ''} (${l.type}, ${l.days} day/s)`).join('; ') || 'none')}<br>
@@ -2937,7 +2953,7 @@ async function runLeave(){
     $('laList').innerHTML = r.items.length ? '<table><tr><th><input type="checkbox" id="laAll" style="width:auto"></th><th>Staff</th><th>From</th><th>To</th><th>Days</th><th>Type</th><th>Reason</th><th>Status</th><th>Remark</th></tr>' +
       r.items.map(i => `<tr><td>${i.status === 'Withdrawn' ? '' : `<input type="checkbox" class="laChk" value="${esc(i.id)}" style="width:auto">`}</td><td>${esc(i.name)}<div class="muted">${esc(i.empCode)} · applied ${esc(i.applied)}</div></td>
         <td>${esc(i.fromD)}</td><td>${esc(i.toD)}</td><td>${i.days}</td><td>${esc(i.type)}</td><td>${esc(i.reason)}</td>
-        <td>${statusPill(i.status === 'Withdrawn' ? 'Rejected' : i.status).replace(/>[^<]+</, '>' + esc(i.status) + '<')}${i.by ? `<div class="muted">${esc(i.by)} ${esc(i.on)}</div>` : ''}</td><td>${esc(i.remark)}${i.halfPay ? `<div class="muted">Half day: ${esc(i.halfPay)}</div>` : ''}</td></tr>`).join('') + '</table>'
+        <td>${statusPill(i.status === 'Withdrawn' ? 'Rejected' : i.status).replace(/>[^<]+</, '>' + esc(i.status) + '<')}${i.by ? `<div class="muted">${esc(i.by)} ${esc(i.on)}</div>` : ''}</td><td>${esc(i.remark)}${(i.pay || i.halfPay) ? `<div class="muted">Pay: ${esc(i.pay || i.halfPay)}</div>` : ''}</td></tr>`).join('') + '</table>'
       : '<div class="muted">No leave applications.</div>';
     const all = $('laAll'); if (all) all.onchange = () => document.querySelectorAll('.laChk').forEach(c => c.checked = all.checked);
     show($('laCard'), true);
@@ -2949,7 +2965,7 @@ async function setLeave(status){
   const ids = [...document.querySelectorAll('.laChk:checked')].map(c => c.value);
   if (!ids.length) return flash('Tick at least one leave application first.');
   busy(true);
-  try{ const r = await api('setLeaveStatus', { ids, status, remark:$('laRemark').value, halfPay:$('laHalf').value }); $('laRemark').value = ''; flash('✔ ' + r.message, 's'); await runLeave(); }
+  try{ const r = await api('setLeaveStatus', { ids, status, remark:$('laRemark').value, pay:$('laPay').value }); $('laRemark').value = ''; flash('✔ ' + r.message, 's'); await runLeave(); }
   catch(e){ handleErr(e); } finally{ busy(false); }
 }
 $('laApprove').onclick = () => setLeave('Approved');
@@ -3018,6 +3034,8 @@ function editFirm(f){
   $('fBridge').options[0].disabled = isF1; $('fBridge').value = o.leaveBridge || (isF1 ? 'Yes' : '');
   $('fLvHol').options[0].disabled = isF1; $('fLvHol').options[1].textContent = 'No – shown as leave';
   $('fLvHol').value = /^\d{4}-/.test(o.leaveHol || '') ? 'Yes' : (o.leaveHol === 'No' ? 'No' : (isF1 ? 'No' : '')); $('fLvHolFrom').value = /^\d{4}-/.test(o.leaveHol || '') ? o.leaveHol : todayISO();
+  $('fLvUnp').options[0].disabled = isF1;
+  $('fLvUnp').value = /^\d{4}-/.test(o.leaveUnpaid || '') ? 'Yes' : (o.leaveUnpaid === 'No' ? 'No' : (isF1 ? 'No' : '')); $('fLvUnpFrom').value = /^\d{4}-/.test(o.leaveUnpaid || '') ? o.leaveUnpaid : todayISO();
   $('fDayHist').textContent = hist.length ? 'Pattern history (Mon…Sun; W working, P paid off, U unpaid off): ' + hist.map(h => h.from.split('-').reverse().join('-') + ' ' + h.p).join(' · ') : '';
   $('fSave').textContent = f ? `Save ${f.code}` : 'Add firm'; show($('fNew'), !!f);
 }
@@ -3028,7 +3046,8 @@ $('fSave').onclick = async () => {
     const r = await api('saveFirm', { code:$('fCode').value, name:$('fName').value, tagline:$('fTag').value, frn:$('fFrn').value, address:$('fAddr').value, contact:$('fContact').value, prefix:$('fPrefix').value.trim().toUpperCase(),
       lateAfter:$('fLate').value, earlyBefore:$('fEarly').value, earlyBeforeSat:$('fSat').value, policyText:$('fPolicy').value, policyAgain:$('fPolAgain').checked,
       dayInherit:$('fDayInh').checked, dayPattern:getGrid(), patternFrom:$('fDayFrom').value, leaveBridge:$('fBridge').value,
-      leaveHol: $('fLvHol').value === 'Yes' ? $('fLvHolFrom').value : $('fLvHol').value });
+      leaveHol: $('fLvHol').value === 'Yes' ? $('fLvHolFrom').value : $('fLvHol').value,
+      leaveUnpaid: $('fLvUnp').value === 'Yes' ? $('fLvUnpFrom').value : $('fLvUnp').value });
     S.firms = r.firms; if ($('fCode').value && $('fCode').value === (S.firm || {}).code){ const f = S.firms.find(x => x.code === $('fCode').value); Object.assign(S.firm, f); setHeading(f.name, f.tagline); }
     renderFirms(); editFirm(null); flash('✔ ' + r.message, 's');
   }catch(e){ handleErr(e); } finally{ busy(false); }
@@ -3071,24 +3090,24 @@ function buildArtReg(r){
 function buildPayMx(r){
   const [y, mo] = r.month.split('-').map(Number), label = new Date(y, mo - 1, 1).toLocaleDateString('en-IN', { month:'long', year:'numeric' });
   const WD = ['S','M','T','W','T','F','S'], sal = r.canSalary, fmt1 = n => (Math.round(n * 10) / 10).toString();
-  const cls = c => c === 'A' ? 'cA' : (c === 'L' || c === 'L½' || c === 'L½u') ? 'cL' : (c === 'P*' || c === 'Pu') ? 'cX' : (c === 'WO' || c === 'H' || c === 'H½' || c === '–') ? 'off' : '';
+  const cls = c => c === 'A' ? 'cA' : (c === 'L' || c === 'L½' || c.indexOf('LWP') === 0) ? 'cL' : (c === 'P*' || c === 'Pu') ? 'cX' : (c === 'WO' || c === 'H' || c === 'H½' || c === '–') ? 'off' : '';
   const dn = Array.from({ length: r.days }, (_, i) => i + 1), sun = d => new Date(y, mo - 1, d).getDay() === 0;
   const h1 = `<tr><th rowspan="2">#</th><th rowspan="2">Staff</th>${dn.map(d => `<th${sun(d) ? ' class="sun"' : ''}>${d}</th>`).join('')}<th colspan="6">Totals</th></tr>`;
   const h2 = `<tr>${dn.map(d => `<th${sun(d) ? ' class="sun"' : ''}>${WD[new Date(y, mo - 1, d).getDay()]}</th>`).join('')}<th>Pres.</th><th>Leave</th><th>WO</th><th>Hol.</th><th>Abs.</th><th>Pay days</th></tr>`;
-  const T = r.totals;
+  const T = r.totals, ulc = !!(r.leaveUnpaidFrom || T.lwp);
   const body = r.rows.map((x, i) => `<tr><td>${i + 1}</td><td class="nm">${esc(x.name)}<br><small>${esc(x.empCode)}${x.joined && x.joined.slice(0, 7) === r.month ? ' · joined ' + esc(x.joined.split('-').reverse().join('-')) : ''}</small></td>` +
     x.codes.map(c => `<td class="${cls(c)}">${esc(c)}</td>`).join('') +
     `<td><b>${fmt1(x.present)}</b></td><td><b>${fmt1(x.leave)}</b></td><td><b>${fmt1(x.wo)}</b></td><td><b>${fmt1(x.hol)}</b></td><td><b>${fmt1(x.abs)}</b></td><td><b>${fmt1(x.payDays)}</b></td></tr>`).join('');
   const tot = `<tr class="totrow"><td></td><td class="nm">Total</td><td colspan="${r.days}"></td><td>${fmt1(T.present)}</td><td>${fmt1(T.leave)}</td><td>${fmt1(T.wo)}</td><td>${fmt1(T.hol)}</td><td>${fmt1(T.abs)}</td><td>${fmt1(T.pay)}</td></tr>`;
-  const sh = `<tr><th>#</th><th>Staff</th><th>Pay days</th>${sal ? '<th>Monthly salary (₹)</th><th>Salary for pay days (₹)</th>' : ''}<th>Expenses approved (₹)</th><th>Already paid (₹)</th><th>Balance to pay (₹)</th><th>Claims pending</th><th>Total to pay (₹)</th></tr>`;
-  const sb = r.rows.map((x, i) => `<tr><td>${i + 1}</td><td class="nm">${esc(x.name)}<br><small>${esc(x.empCode)}</small></td><td class="num">${fmt1(x.payDays)}</td>${sal ? `<td class="num">${amt(x.salary)}</td><td class="num">${amt(x.salaryPay)}</td>` : ''}` +
+  const sh = `<tr><th>#</th><th>Staff</th><th>Pay days</th>${ulc ? '<th>Unpaid leave (days)</th>' : ''}${sal ? '<th>Monthly salary (₹)</th><th>Salary for pay days (₹)</th>' : ''}<th>Expenses approved (₹)</th><th>Already paid (₹)</th><th>Balance to pay (₹)</th><th>Claims pending</th><th>Total to pay (₹)</th></tr>`;
+  const sb = r.rows.map((x, i) => `<tr><td>${i + 1}</td><td class="nm">${esc(x.name)}<br><small>${esc(x.empCode)}</small></td><td class="num">${fmt1(x.payDays)}</td>${ulc ? `<td class="num">${fmt1(x.lwp)}</td>` : ''}${sal ? `<td class="num">${amt(x.salary)}</td><td class="num">${amt(x.salaryPay)}</td>` : ''}` +
     `<td class="num">${amt(x.expApproved)}</td><td class="num">${amt(x.expPaid)}</td><td class="num">${amt(x.expBalance)}</td><td class="num">${x.expPending}</td><td class="num"><b>${amt(sal ? x.total : x.expBalance)}</b></td></tr>`).join('');
-  const st = `<tr class="totrow"><td></td><td class="nm">Total</td><td class="num">${fmt1(T.pay)}</td>${sal ? `<td class="num">${amt(T.salary)}</td><td class="num">${amt(T.salaryPay)}</td>` : ''}<td class="num">${amt(T.appr)}</td><td class="num">${amt(T.paid)}</td><td class="num">${amt(T.bal)}</td><td class="num">${T.pend}</td><td class="num">${amt(sal ? T.total : T.bal)}</td></tr>`;
+  const st = `<tr class="totrow"><td></td><td class="nm">Total</td><td class="num">${fmt1(T.pay)}</td>${ulc ? `<td class="num">${fmt1(T.lwp)}</td>` : ''}${sal ? `<td class="num">${amt(T.salary)}</td><td class="num">${amt(T.salaryPay)}</td>` : ''}<td class="num">${amt(T.appr)}</td><td class="num">${amt(T.paid)}</td><td class="num">${amt(T.bal)}</td><td class="num">${T.pend}</td><td class="num">${amt(sal ? T.total : T.bal)}</td></tr>`;
   return letterhead('MONTHLY PAYMENT MATRIX – ATTENDANCE AND EXPENSES', `<b>Month:</b> ${esc(label)}${r.partial ? ' (attendance up to today)' : ''}<br><b>Weekly off:</b> ${esc(patText(currentFirm().dayPattern || []).replace(/^weekly off /, '').replace(/^no weekly off$/, 'none'))}`,
       `<b>Staff:</b> ${r.rows.length}<br><b>Total to pay:</b> ₹ ${amt(sal ? T.total : T.bal)}${sal ? '' : ' (expenses only)'}`) +
     (r.rows.length ? `<table class="mxt" data-days="${r.days}">${h1}${h2}${body}${tot}</table>
-      <div class="small"><b>P</b> present · <b>A</b> absent · <b>L</b> leave (<b>L½</b> half day) · <b>WO</b> paid weekly off · <b>H</b> holiday${r.leaveHolFrom ? ' (approved leave from ' + esc(r.leaveHolFrom.split('-').reverse().join('-')) + ' shows as H; <b>H½</b> paid half-day leave; <b>L½u</b> unpaid half-day leave)' : ''} · <b>P*</b> worked on a paid off day · <b>Pu</b> worked on an unpaid off day (not paid) · <b>–</b> unpaid off / not on roll.
-      Pay days = P + L + L½ + WO + H + H½ + P* (+ ½ for L½u).</div>
+      <div class="small"><b>P</b> present · <b>A</b> absent · <b>L</b> leave (<b>L½</b> half day) · <b>WO</b> paid weekly off · <b>H</b> holiday${r.leaveHolFrom ? ' (approved leave from ' + esc(r.leaveHolFrom.split('-').reverse().join('-')) + ' shows as H; <b>H½</b> half-day)' : ''}${r.leaveUnpaidFrom || T.lwp ? ' · <b>LWP</b> unpaid leave (<b>LWP½</b> half day)' : ''} · <b>P*</b> worked on a paid off day · <b>Pu</b> worked on an unpaid off day (not paid) · <b>–</b> unpaid off / not on roll.
+      Pay days = P + L + L½ + WO + H + H½ + P* (+ ½ for LWP½; LWP is not paid).</div>
       <div class="mxcap"><b>Payment summary</b>${sal ? '' : ' <small>(salary not shown)</small>'}</div>
       <table class="mxs">${sh}${sb}${st}</table>
       <div class="small">Expenses approved = Approved + Paid claims dated in the month; Balance to pay = approved but not yet marked Paid; pending and rejected claims are not included.${sal ? ' Salary for pay days = monthly salary ÷ ' + r.days + ' × pay days.' : ''}</div>`
