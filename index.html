@@ -101,6 +101,18 @@
   #printArea th,#myPrint th{background:#e8edf5;color:#1f3864}
   #printArea .num,#myPrint .num{text-align:right;white-space:nowrap}
   #printArea .totrow td,#myPrint .totrow td{font-weight:700;background:#f6f8fb}
+  #printArea table.mxt{font-size:9px}
+  #printArea table.mxt th,#printArea table.mxt td{padding:2px 1px;text-align:center;white-space:nowrap;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  #printArea table.mxt td.nm{text-align:left;padding:2px 4px;white-space:normal}
+  #printArea table.mxs{font-size:10px}
+  #printArea table.mxs th,#printArea table.mxs td{padding:3px 4px}
+  #printArea table.mxs td.nm{text-align:left;white-space:nowrap}
+  #printArea table.mxt td.off{background:#e9ecf1;color:#555}
+  #printArea table.mxt td.cA{background:#fbe1e1;color:#a32d2d;font-weight:700}
+  #printArea table.mxt td.cL{background:#fdefc8;color:#7a5200;font-weight:700}
+  #printArea table.mxt td.cX{background:#dbe8f8;color:#0c447c;font-weight:700}
+  #printArea table.mxt th.sun{background:#d5dae3}
+  #printArea .mxcap{margin:14px 0 4px;font-size:12px;color:#1f3864}
   #printArea .sig,#myPrint .sig{display:flex;justify-content:space-between;gap:20px;margin-top:40px}
   #printArea .sig > div,#myPrint .sig > div{flex:1;text-align:center;font-size:11px}
   #printArea .sigline,#myPrint .sigline{border-top:1px solid #000;padding-top:4px}
@@ -518,6 +530,7 @@
             <option value="audit">Corrections audit log (admin edits)</option>
             <option value="artReg">Articled assistants register – leave &amp; stipend (monthly)</option>
             <option value="leaveReg">Leave register (period)</option>
+            <option value="payMx">Monthly payment matrix – attendance + expenses for payment</option>
           </select>
           <label>Letterhead (firm)</label><select id="pFirm"></select>
           <div id="pMonthBox"><label>Month</label><input type="month" id="pMonth"></div>
@@ -683,6 +696,8 @@
             <div><label>Scheme</label><select id="stScheme"><option value="New">New Scheme (2 years)</option><option value="Old">Old Scheme (3 years)</option></select></div>
             <div><label>Monthly stipend (₹)</label><input type="number" id="stStipend" inputmode="numeric"></div>
           </div>
+          <div class="row hidden" id="stPayBox"><div><label>Monthly salary (₹) – Super Admin only</label><input type="number" id="stSalary" inputmode="numeric" placeholder="optional"></div>
+            <div><label>Joining date</label><input type="date" id="stJoined"></div></div>
           <div id="stAdminNote" class="subbox hidden"><b>Admin</b> = only the steps ticked in the <b>🔑 Access</b> tab.
             <span id="stPresetBox"><br><label>Start with the rights of</label><select id="stPreset"><option value="view">View only</option><option value="partner">Partner</option><option value="manager">Office Manager</option><option value="accounts">Accounts</option></select></span></div>
           <div id="stSuperNote" class="subbox hidden"><b>Super Admin</b> = full access: approvals, corrections, staff, sites, settings. Keep at least one Super Admin.</div>
@@ -815,7 +830,7 @@
 /* ========= CONFIG: your Apps Script Web App URL (ends with /exec) ========= */
 const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbxNxOBL1h0AVLOfF6x1uAMLpDxzfzD3yAmJ57hT1DIrEyKhtz7F-oDQycnq-PXIYwID/exec';
 /* ========================================================================= */
-const APP_VERSION = '4.5';
+const APP_VERSION = '4.6';
 
 const $ = id => document.getElementById(id);
 const DEVICE_ID = (() => {
@@ -1297,7 +1312,7 @@ function applyRights(r){
     if (!ok) b.classList.remove('active');
   });
   if (first && !document.querySelector('#adminSub button.active:not(.hidden)')) first.classList.add('active');
-  const prt = { attSum:'rptAttSum', attDet:'rptAttDet', voucher:'rptVoucher', client:'rptClient', audit:'audit', artReg:'artView', leaveReg:'rptLeave' };
+  const prt = { attSum:'rptAttSum', attDet:'rptAttDet', voucher:'rptVoucher', client:'rptClient', audit:'audit', artReg:'artView', leaveReg:'rptLeave', payMx:'rptPayMx' };
   [...$('pType').options].forEach(o => { const ok = !prt[o.value] || can(prt[o.value]); o.hidden = !ok; o.disabled = !ok; });
   const sel = $('pType').selectedOptions[0], firstOpt = [...$('pType').options].find(o => !o.disabled);
   if (sel && sel.disabled && firstOpt) $('pType').value = firstOpt.value;
@@ -1813,6 +1828,7 @@ async function copyInvite(firm, code){
   catch(e){ flash(txt, 'i'); }
 };
 function renderStaff(){
+  show($('stPayBox'), !!(S.user || {}).superAdmin);
   $('staffList').innerHTML = S.staff.length ? '<table><tr><th>ID</th><th>Name</th><th>Role / Category</th><th>Phone</th><th>Mobile</th><th>Status</th><th>Policy</th><th></th></tr>' +
     S.staff.map((s,i) => `<tr><td>${esc(s.empCode)}</td><td>${esc(s.name)}${(S.firms || []).length > 1 ? `<div class="muted">🏢 ${esc(s.home || 'F1')}${(s.also || []).length ? ' + ' + esc(s.also.join(', ')) : ''}</div>` : ''}</td><td>${rightsLabel(s)}<div class="muted">${esc(s.category || '')}</div></td>
       <td>${s.role === 'Admin' ? '<span class="muted">any</span>' : s.phoneLinked ? '<span class="pill ok">linked</span>' : '<span class="muted">not yet</span>'}</td><td>${esc(s.mobile)}</td>
@@ -1840,6 +1856,7 @@ function editStaff(s){
   $('stCat').value = s ? (s.category || 'Staff') : 'Staff'; $('stCat').onchange = stCatChanged;
   const ds = s && s.artStart ? s.artStart.split('-') : null; $('stArtStart').value = ds && ds.length === 3 ? `${ds[2]}-${ds[1]}-${ds[0]}` : '';
   $('stScheme').value = s && s.artScheme === 'Old' ? 'Old' : 'New'; $('stStipend').value = s ? s.stipend : '';
+  show($('stPayBox'), !!(S.user || {}).superAdmin); $('stSalary').value = s && s.salary ? s.salary : ''; $('stJoined').value = s && s.joined ? s.joined : '';
   $('stReset').checked = false; show($('stResetBox'), !!(s && s.phoneLinked) && can('staffPhone')); stCatChanged();
   $('stTitle').textContent = s ? `Edit ${s.empCode}` : 'Add staff';
   $('stCode').value = s ? s.empCode : ''; $('stCode').disabled = !!s;
@@ -1896,6 +1913,10 @@ $('stSave').onclick = async () => {
       artStart:$('stArtStart').value, artScheme:$('stScheme').value, stipend:$('stStipend').value, resetDevice:$('stReset').checked,
       ...(isHidden($('stFirmBox')) ? {} : { home:$('stHome').value, also:[...document.querySelectorAll('.stAl:checked')].map(c => c.value) }) });
     if (r.token){ S.token = r.token; store('att_token', r.token); }
+    if ((S.user || {}).superAdmin){   // v4.6: salary and joining date (payment matrix)
+      const cd0 = r.empCode || $('stCode').value, old = (S.allStaff || []).find(x => x.empCode === cd0) || {}, sal = $('stSalary').value.trim(), jn = $('stJoined').value;
+      if (sal !== String(old.salary || '') || jn !== (old.joined || '')){ const p = await api('saveStaffPay', { empCode: cd0, salary: sal, joined: jn }); if (p.message) r.message += ' ' + p.message; r.paid_ = true; }
+    }
     takeStaff(r); const nm = $('stName').value.trim(), cd = r.empCode || $('stCode').value; editStaff(null); flash('✔ ' + r.message, 's');
     if (r.tempPassword) showTemp(cd, nm, r.tempPassword);
   }catch(e){ handleErr(e); }
@@ -2335,6 +2356,7 @@ $('pMake').onclick = async () => {
       html = buildClientStatement(client, r.items.filter(i => (i.baseClient || i.client) === client && (i.status === 'Approved' || i.status === 'Paid')));
     }
     if (t === 'artReg'){ html = buildArtReg(await api('articleRegister', { month:$('pMonth').value })); }
+    if (t === 'payMx'){ html = buildPayMx(await api('payMatrix', { month:$('pMonth').value, firm:$('pFirm').value })); }
     if (t === 'leaveReg'){
       const r = await api('listLeaves', { from:$('pFrom').value, to:$('pTo').value });
       html = buildLeaveReg(r.items.filter(i => i.status !== 'Withdrawn'), $('pFrom').value, $('pTo').value);
@@ -2344,7 +2366,7 @@ $('pMake').onclick = async () => {
       html = buildAudit(r.items);
     }
     $('printArea').innerHTML = html;
-    $('pageSize').textContent = t === 'artReg' ? '@media print{@page{size:A4 landscape;margin:10mm}}' : '';
+    $('pageSize').textContent = (t === 'artReg' || t === 'payMx') ? '@media print{@page{size:A4 landscape;margin:8mm}}' : '';
     show($('pPreviewCard'), true); show($('pPrint'), true); show($('pXls'), true); flash('');
     $('pPreviewCard').scrollIntoView({ behavior:'smooth' });
   }catch(e){ handleErr(e); }
@@ -2588,6 +2610,12 @@ async function printAreaToExcel(filename){
       const clone = tbl.cloneNode(true);
       clone.querySelectorAll('br').forEach(b => b.replaceWith(document.createTextNode(' | ')));
       X.utils.sheet_add_dom(ws, clone, { origin: -1, raw: true });
+      [...area.querySelectorAll('table')].slice(1).forEach(t2 => {   // v4.6: reports with a second table (payment matrix)
+        const cap = t2.previousElementSibling && t2.previousElementSibling.classList.contains('mxcap') ? t2.previousElementSibling.textContent.trim() : '';
+        X.utils.sheet_add_aoa(ws, [[], [cap]], { origin: -1 });
+        const c2 = t2.cloneNode(true); c2.querySelectorAll('br').forEach(b => b.replaceWith(document.createTextNode(' | ')));
+        X.utils.sheet_add_dom(ws, c2, { origin: -1, raw: true });
+      });
       // turn amount / count text into real numbers
       const rg = X.utils.decode_range(ws['!ref']);
       for (let R = start; R <= rg.e.r; R++) for (let C = 0; C <= rg.e.c; C++){
@@ -2595,6 +2623,7 @@ async function printAreaToExcel(filename){
         if (c && c.t === 's' && /^-?\d[\d,]*(\.\d+)?$/.test(c.v.trim())){ const n = Number(c.v.replace(/,/g, '')); c.t = 'n'; c.v = n; if (/\./.test(c.w || '')) c.z = '#,##0.00'; delete c.w; }
       }
       ws['!cols'] = [...tbl.rows[0].cells].map((c, i) => ({ wch: i === 0 ? 5 : Math.min(45, Math.max(10, c.textContent.length + 4)) }));
+      if (tbl.classList.contains('mxt')){ const dn = Number(tbl.dataset.days) || 31; ws['!cols'] = [{ wch:5 }, { wch:26 }].concat(Array.from({ length: dn }, () => ({ wch:4.5 })), Array.from({ length: 16 }, () => ({ wch:14 }))); }
     }
     const tail = [[]];
     area.querySelectorAll(':scope > p, :scope > .small').forEach(p => tail.push([p.textContent.replace(/\s+/g, ' ').trim()]));
@@ -2656,9 +2685,9 @@ function sigBlock(first){
   return `<div class="sig">${parts.map(p => `<div><div class="sigline">${esc(p[0])}</div><div class="signame">${esc(p[1] || '')}</div></div>`).join('')}</div>`;
 }
 $('pXls').onclick = () => {
-  const t = $('pType').value, names = { attSum:'Attendance_summary', attDet:'Attendance_detail', voucher:'Expense_voucher', client:'Client_expense_statement', audit:'Corrections_audit_log', artReg:'Articled_register', leaveReg:'Leave_register' };
+  const t = $('pType').value, names = { attSum:'Attendance_summary', attDet:'Attendance_detail', voucher:'Expense_voucher', client:'Client_expense_statement', audit:'Corrections_audit_log', artReg:'Articled_register', leaveReg:'Leave_register', payMx:'Payment_matrix' };
   const per = ['client','audit','leaveReg'].indexOf(t) >= 0 ? `${$('pFrom').value}_to_${$('pTo').value}` : $('pMonth').value;
-  const who = t === 'attDet' || t === 'voucher' ? '_' + $('pStaff').value : '';
+  const who = t === 'attDet' || t === 'voucher' ? '_' + $('pStaff').value : (t === 'payMx' ? '_' + $('pFirm').value : '');
   printAreaToExcel(`${names[t]}${who}_${per}.xlsx`);
 };
 function buildAudit(items){
@@ -3030,6 +3059,32 @@ function buildArtReg(r){
       <tr class="totrow"><td></td><td colspan="${showWO ? 12 : 10}">Total</td><td class="num">${amt(T.s)}</td><td></td><td class="num">${amt(T.d)}</td><td class="num">${amt(T.p)}</td></tr></table>
       <div class="small">Leave figures count the firm's working days (as per its weekly offs), excluding firm holidays. "Suggested deduction" applies only to leave beyond the ICAI entitlement and is for the partner's decision – please verify against your articleship records and the latest ICAI regulations / announcements before paying.</div>`
       : '<p>No staff marked as "Articled Assistant". Set the Category in Admin → Staff.</p>') + sigBlock() + genLine(true);
+}
+function buildPayMx(r){
+  const [y, mo] = r.month.split('-').map(Number), label = new Date(y, mo - 1, 1).toLocaleDateString('en-IN', { month:'long', year:'numeric' });
+  const WD = ['S','M','T','W','T','F','S'], sal = r.canSalary, fmt1 = n => (Math.round(n * 10) / 10).toString();
+  const cls = c => c === 'A' ? 'cA' : (c === 'L' || c === 'L½') ? 'cL' : (c === 'P*' || c === 'Pu') ? 'cX' : (c === 'WO' || c === 'H' || c === '–') ? 'off' : '';
+  const dn = Array.from({ length: r.days }, (_, i) => i + 1), sun = d => new Date(y, mo - 1, d).getDay() === 0;
+  const h1 = `<tr><th rowspan="2">#</th><th rowspan="2">Staff</th>${dn.map(d => `<th${sun(d) ? ' class="sun"' : ''}>${d}</th>`).join('')}<th colspan="6">Totals</th></tr>`;
+  const h2 = `<tr>${dn.map(d => `<th${sun(d) ? ' class="sun"' : ''}>${WD[new Date(y, mo - 1, d).getDay()]}</th>`).join('')}<th>Pres.</th><th>Leave</th><th>WO</th><th>Hol.</th><th>Abs.</th><th>Pay days</th></tr>`;
+  const T = r.totals;
+  const body = r.rows.map((x, i) => `<tr><td>${i + 1}</td><td class="nm">${esc(x.name)}<br><small>${esc(x.empCode)}${x.joined && x.joined.slice(0, 7) === r.month ? ' · joined ' + esc(x.joined.split('-').reverse().join('-')) : ''}</small></td>` +
+    x.codes.map(c => `<td class="${cls(c)}">${esc(c)}</td>`).join('') +
+    `<td><b>${fmt1(x.present)}</b></td><td><b>${fmt1(x.leave)}</b></td><td><b>${fmt1(x.wo)}</b></td><td><b>${x.hol}</b></td><td><b>${x.abs}</b></td><td><b>${fmt1(x.payDays)}</b></td></tr>`).join('');
+  const tot = `<tr class="totrow"><td></td><td class="nm">Total</td><td colspan="${r.days}"></td><td>${fmt1(T.present)}</td><td>${fmt1(T.leave)}</td><td>${fmt1(T.wo)}</td><td>${T.hol}</td><td>${T.abs}</td><td>${fmt1(T.pay)}</td></tr>`;
+  const sh = `<tr><th>#</th><th>Staff</th><th>Pay days</th>${sal ? '<th>Monthly salary (₹)</th><th>Salary for pay days (₹)</th>' : ''}<th>Expenses approved (₹)</th><th>Already paid (₹)</th><th>Balance to pay (₹)</th><th>Claims pending</th><th>Total to pay (₹)</th></tr>`;
+  const sb = r.rows.map((x, i) => `<tr><td>${i + 1}</td><td class="nm">${esc(x.name)}<br><small>${esc(x.empCode)}</small></td><td class="num">${fmt1(x.payDays)}</td>${sal ? `<td class="num">${amt(x.salary)}</td><td class="num">${amt(x.salaryPay)}</td>` : ''}` +
+    `<td class="num">${amt(x.expApproved)}</td><td class="num">${amt(x.expPaid)}</td><td class="num">${amt(x.expBalance)}</td><td class="num">${x.expPending}</td><td class="num"><b>${amt(sal ? x.total : x.expBalance)}</b></td></tr>`).join('');
+  const st = `<tr class="totrow"><td></td><td class="nm">Total</td><td class="num">${fmt1(T.pay)}</td>${sal ? `<td class="num">${amt(T.salary)}</td><td class="num">${amt(T.salaryPay)}</td>` : ''}<td class="num">${amt(T.appr)}</td><td class="num">${amt(T.paid)}</td><td class="num">${amt(T.bal)}</td><td class="num">${T.pend}</td><td class="num">${amt(sal ? T.total : T.bal)}</td></tr>`;
+  return letterhead('MONTHLY PAYMENT MATRIX – ATTENDANCE AND EXPENSES', `<b>Month:</b> ${esc(label)}${r.partial ? ' (attendance up to today)' : ''}<br><b>Weekly off:</b> ${esc(patText(currentFirm().dayPattern || []).replace(/^weekly off /, '').replace(/^no weekly off$/, 'none'))}`,
+      `<b>Staff:</b> ${r.rows.length}<br><b>Total to pay:</b> ₹ ${amt(sal ? T.total : T.bal)}${sal ? '' : ' (expenses only)'}`) +
+    (r.rows.length ? `<table class="mxt" data-days="${r.days}">${h1}${h2}${body}${tot}</table>
+      <div class="small"><b>P</b> present · <b>A</b> absent · <b>L</b> leave (<b>L½</b> half day) · <b>WO</b> paid weekly off · <b>H</b> holiday · <b>P*</b> worked on a paid off day · <b>Pu</b> worked on an unpaid off day (not paid) · <b>–</b> unpaid off / not on roll.
+      Pay days = P + L + L½ + WO + H + P*.</div>
+      <div class="mxcap"><b>Payment summary</b>${sal ? '' : ' <small>(salary not shown)</small>'}</div>
+      <table class="mxs">${sh}${sb}${st}</table>
+      <div class="small">Expenses approved = Approved + Paid claims dated in the month; Balance to pay = approved but not yet marked Paid; pending and rejected claims are not included.${sal ? ' Salary for pay days = monthly salary ÷ ' + r.days + ' × pay days.' : ''}</div>`
+      : '<p>No staff found for this firm and month.</p>') + sigBlock() + genLine(true);
 }
 function buildLeaveReg(items, from, to){
   const rows = items.map((i, n) => `<tr><td>${n+1}</td><td>${esc(i.name)}<br><small>${esc(i.empCode)}</small></td><td>${esc(i.fromD)}</td><td>${esc(i.toD)}</td><td class="num">${i.days}</td>
