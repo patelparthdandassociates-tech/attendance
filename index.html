@@ -699,6 +699,10 @@
           </div>
           <div class="row hidden" id="stPayBox"><div><label>Monthly salary (₹) – Super Admin only</label><input type="number" id="stSalary" inputmode="numeric" placeholder="optional"></div>
             <div><label>Joining date</label><input type="date" id="stJoined"></div></div>
+          <div class="subbox hidden" id="stMxBox" style="margin-top:8px"><b>Payment matrix</b> <span class="muted">(Super Admin only)</span>
+            <label class="row" style="color:#1d2433;margin-top:6px"><input type="checkbox" id="stInMx" checked style="width:auto;flex:0"> <span>Include in payment matrix</span></label>
+            <label class="row" style="color:#1d2433;margin-top:6px"><input type="checkbox" id="stNoAtt" style="width:auto;flex:0"> <span>Attendance not required (paid without a punch)</span></label>
+            <div class="muted">Not ticked = left out of the matrix. “Attendance not required”: working days without a punch show as NR and are paid; approved leave still follows the leave rules.</div></div>
           <div id="stAdminNote" class="subbox hidden"><b>Admin</b> = only the steps ticked in the <b>🔑 Access</b> tab.
             <span id="stPresetBox"><br><label>Start with the rights of</label><select id="stPreset"><option value="view">View only</option><option value="partner">Partner</option><option value="manager">Office Manager</option><option value="accounts">Accounts</option></select></span></div>
           <div id="stSuperNote" class="subbox hidden"><b>Super Admin</b> = full access: approvals, corrections, staff, sites, settings. Keep at least one Super Admin.</div>
@@ -836,7 +840,7 @@
 /* ========= CONFIG: your Apps Script Web App URL (ends with /exec) ========= */
 const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbxNxOBL1h0AVLOfF6x1uAMLpDxzfzD3yAmJ57hT1DIrEyKhtz7F-oDQycnq-PXIYwID/exec';
 /* ========================================================================= */
-const APP_VERSION = '4.8';
+const APP_VERSION = '4.9';
 
 const $ = id => document.getElementById(id);
 const DEVICE_ID = (() => {
@@ -1755,7 +1759,7 @@ async function loadStaff(){
 function takeStaff(r){
   if (!$('stCat').options.length){
     $('stCat').innerHTML = (r.staffCats || S.staffCats || ['Staff','Articled Assistant','Partner','Other']).map(c => `<option>${esc(c)}</option>`).join('');
-    $('stCat').onchange = stCatChanged; stCatChanged();
+    $('stCat').onchange = () => { stCatChanged(); mxDefault(); }; stCatChanged();
   }
   S.allStaff = r.staff; S.staff = r.staff.filter(s => !s.reg || s.reg === 'Approved'); S.policyVersion = r.policyVersion;
   if (r.firms) S.stFirms = r.firms;
@@ -1834,7 +1838,7 @@ async function copyInvite(firm, code){
   catch(e){ flash(txt, 'i'); }
 };
 function renderStaff(){
-  show($('stPayBox'), !!(S.user || {}).superAdmin);
+  show($('stPayBox'), !!(S.user || {}).superAdmin); show($('stMxBox'), !!(S.user || {}).superAdmin);
   $('staffList').innerHTML = S.staff.length ? '<table><tr><th>ID</th><th>Name</th><th>Role / Category</th><th>Phone</th><th>Mobile</th><th>Status</th><th>Policy</th><th></th></tr>' +
     S.staff.map((s,i) => `<tr><td>${esc(s.empCode)}</td><td>${esc(s.name)}${(S.firms || []).length > 1 ? `<div class="muted">🏢 ${esc(s.home || 'F1')}${(s.also || []).length ? ' + ' + esc(s.also.join(', ')) : ''}</div>` : ''}</td><td>${rightsLabel(s)}<div class="muted">${esc(s.category || '')}</div></td>
       <td>${s.role === 'Admin' ? '<span class="muted">any</span>' : s.phoneLinked ? '<span class="pill ok">linked</span>' : '<span class="muted">not yet</span>'}</td><td>${esc(s.mobile)}</td>
@@ -1849,7 +1853,11 @@ function stRoleChanged(){
   const cur = (S.allStaff || []).find(x => x.empCode === S.editing);
   show($('stPresetBox'), !cur || cur.roleName !== 'Admin');
 }
-$('stRole').onchange = stRoleChanged;
+/** New person: the tick follows the role / category. An existing person's tick is never changed by the role. */
+function mxDefault(){ if (!S.editing) $('stInMx').checked = $('stRole').value === 'Staff' && $('stCat').value !== 'Partner'; }
+$('stInMx').onchange = () => { if (!$('stInMx').checked) $('stNoAtt').checked = false; };
+$('stNoAtt').onchange = () => { if ($('stNoAtt').checked) $('stInMx').checked = true; };
+$('stRole').onchange = () => { stRoleChanged(); mxDefault(); };
 function rightsLabel(s){
   if (s.superAdmin) return '<span class="pill ok">Super Admin</span><div class="muted">full access</div>';
   if (s.role === 'Admin') return '<span class="pill">Admin</span><div class="muted">rights as ticked in 🔑 Access</div>';
@@ -1859,10 +1867,11 @@ function stCatChanged(){ const art = $('stCat').value === 'Articled Assistant'; 
 function editStaff(s){
   S.editing = s ? s.empCode : null;
   $('stCat').innerHTML = (S.staffCats || ['Staff','Articled Assistant','Partner','Other']).map(c => `<option>${esc(c)}</option>`).join('');
-  $('stCat').value = s ? (s.category || 'Staff') : 'Staff'; $('stCat').onchange = stCatChanged;
+  $('stCat').value = s ? (s.category || 'Staff') : 'Staff'; $('stCat').onchange = () => { stCatChanged(); mxDefault(); };
   const ds = s && s.artStart ? s.artStart.split('-') : null; $('stArtStart').value = ds && ds.length === 3 ? `${ds[2]}-${ds[1]}-${ds[0]}` : '';
   $('stScheme').value = s && s.artScheme === 'Old' ? 'Old' : 'New'; $('stStipend').value = s ? s.stipend : '';
   show($('stPayBox'), !!(S.user || {}).superAdmin); $('stSalary').value = s && s.salary ? s.salary : ''; $('stJoined').value = s && s.joined ? s.joined : '';
+  show($('stMxBox'), !!(S.user || {}).superAdmin); $('stInMx').checked = s ? !!s.inMatrix : true; $('stNoAtt').checked = !!(s && s.noAtt);
   $('stReset').checked = false; show($('stResetBox'), !!(s && s.phoneLinked) && can('staffPhone')); stCatChanged();
   $('stTitle').textContent = s ? `Edit ${s.empCode}` : 'Add staff';
   $('stCode').value = s ? s.empCode : ''; $('stCode').disabled = !!s;
@@ -1921,9 +1930,12 @@ $('stSave').onclick = async () => {
     if (r.token){ S.token = r.token; store('att_token', r.token); }
     if ((S.user || {}).superAdmin){   // v4.6: salary and joining date (payment matrix)
       const cd0 = r.empCode || $('stCode').value, old = (S.allStaff || []).find(x => x.empCode === cd0) || {}, sal = $('stSalary').value.trim(), jn = $('stJoined').value;
-      if (sal !== String(old.salary || '') || jn !== (old.joined || '')){ const p = await api('saveStaffPay', { empCode: cd0, salary: sal, joined: jn }); if (p.message) r.message += ' ' + p.message; r.paid_ = true; }
+      const pq = { empCode: cd0, inMatrix: $('stInMx').checked, noAtt: $('stNoAtt').checked };   // always sent: a role change must not drop a ticked person
+      if (sal !== String(old.salary || '')) pq.salary = sal;
+      if (jn !== (old.joined || '')) pq.joined = jn;
+      const p = await api('saveStaffPay', pq); if (p.changed){ r.message += ' ' + p.message; r.paid_ = true; }
     }
-    takeStaff(r); const nm = $('stName').value.trim(), cd = r.empCode || $('stCode').value; editStaff(null); flash('✔ ' + r.message, 's');
+    takeStaff(r.paid_ ? await api('listStaff') : r); const nm = $('stName').value.trim(), cd = r.empCode || $('stCode').value; editStaff(null); flash('✔ ' + r.message, 's');
     if (r.tempPassword) showTemp(cd, nm, r.tempPassword);
   }catch(e){ handleErr(e); }
   finally{ busy(false); }
@@ -3090,15 +3102,16 @@ function buildArtReg(r){
 function buildPayMx(r){
   const [y, mo] = r.month.split('-').map(Number), label = new Date(y, mo - 1, 1).toLocaleDateString('en-IN', { month:'long', year:'numeric' });
   const WD = ['S','M','T','W','T','F','S'], sal = r.canSalary, fmt1 = n => (Math.round(n * 10) / 10).toString();
-  const cls = c => c === 'A' ? 'cA' : (c === 'L' || c === 'L½' || c.indexOf('LWP') === 0) ? 'cL' : (c === 'P*' || c === 'Pu') ? 'cX' : (c === 'WO' || c === 'H' || c === 'H½' || c === '–') ? 'off' : '';
+  const cls = c => c === 'A' ? 'cA' : (c === 'L' || c === 'L½' || c.indexOf('LWP') === 0) ? 'cL' : (c === 'P*' || c === 'Pu') ? 'cX' : (c === 'WO' || c === 'H' || c === 'H½' || c === 'NR' || c === '–') ? 'off' : '';
+  const nrc = !!r.totals.nr;
   const dn = Array.from({ length: r.days }, (_, i) => i + 1), sun = d => new Date(y, mo - 1, d).getDay() === 0;
-  const h1 = `<tr><th rowspan="2">#</th><th rowspan="2">Staff</th>${dn.map(d => `<th${sun(d) ? ' class="sun"' : ''}>${d}</th>`).join('')}<th colspan="6">Totals</th></tr>`;
-  const h2 = `<tr>${dn.map(d => `<th${sun(d) ? ' class="sun"' : ''}>${WD[new Date(y, mo - 1, d).getDay()]}</th>`).join('')}<th>Pres.</th><th>Leave</th><th>WO</th><th>Hol.</th><th>Abs.</th><th>Pay days</th></tr>`;
+  const h1 = `<tr><th rowspan="2">#</th><th rowspan="2">Staff</th>${dn.map(d => `<th${sun(d) ? ' class="sun"' : ''}>${d}</th>`).join('')}<th colspan="${nrc ? 7 : 6}">Totals</th></tr>`;
+  const h2 = `<tr>${dn.map(d => `<th${sun(d) ? ' class="sun"' : ''}>${WD[new Date(y, mo - 1, d).getDay()]}</th>`).join('')}<th>Pres.</th><th>Leave</th><th>WO</th><th>Hol.</th><th>Abs.</th>${nrc ? '<th>NR</th>' : ''}<th>Pay days</th></tr>`;
   const T = r.totals, ulc = !!(r.leaveUnpaidFrom || T.lwp);
-  const body = r.rows.map((x, i) => `<tr><td>${i + 1}</td><td class="nm">${esc(x.name)}<br><small>${esc(x.empCode)}${x.joined && x.joined.slice(0, 7) === r.month ? ' · joined ' + esc(x.joined.split('-').reverse().join('-')) : ''}</small></td>` +
+  const body = r.rows.map((x, i) => `<tr><td>${i + 1}</td><td class="nm">${esc(x.name)}<br><small>${esc(x.empCode)}${x.role ? ' · ' + esc(x.role) : ''}${x.joined && x.joined.slice(0, 7) === r.month ? ' · joined ' + esc(x.joined.split('-').reverse().join('-')) : ''}</small></td>` +
     x.codes.map(c => `<td class="${cls(c)}">${esc(c)}</td>`).join('') +
-    `<td><b>${fmt1(x.present)}</b></td><td><b>${fmt1(x.leave)}</b></td><td><b>${fmt1(x.wo)}</b></td><td><b>${fmt1(x.hol)}</b></td><td><b>${fmt1(x.abs)}</b></td><td><b>${fmt1(x.payDays)}</b></td></tr>`).join('');
-  const tot = `<tr class="totrow"><td></td><td class="nm">Total</td><td colspan="${r.days}"></td><td>${fmt1(T.present)}</td><td>${fmt1(T.leave)}</td><td>${fmt1(T.wo)}</td><td>${fmt1(T.hol)}</td><td>${fmt1(T.abs)}</td><td>${fmt1(T.pay)}</td></tr>`;
+    `<td><b>${fmt1(x.present)}</b></td><td><b>${fmt1(x.leave)}</b></td><td><b>${fmt1(x.wo)}</b></td><td><b>${fmt1(x.hol)}</b></td><td><b>${fmt1(x.abs)}</b></td>${nrc ? `<td><b>${x.nr}</b></td>` : ''}<td><b>${fmt1(x.payDays)}</b></td></tr>`).join('');
+  const tot = `<tr class="totrow"><td></td><td class="nm">Total</td><td colspan="${r.days}"></td><td>${fmt1(T.present)}</td><td>${fmt1(T.leave)}</td><td>${fmt1(T.wo)}</td><td>${fmt1(T.hol)}</td><td>${fmt1(T.abs)}</td>${nrc ? `<td>${T.nr}</td>` : ''}<td>${fmt1(T.pay)}</td></tr>`;
   const sh = `<tr><th>#</th><th>Staff</th><th>Pay days</th>${ulc ? '<th>Unpaid leave (days)</th>' : ''}${sal ? '<th>Monthly salary (₹)</th><th>Salary for pay days (₹)</th>' : ''}<th>Expenses approved (₹)</th><th>Already paid (₹)</th><th>Balance to pay (₹)</th><th>Claims pending</th><th>Total to pay (₹)</th></tr>`;
   const sb = r.rows.map((x, i) => `<tr><td>${i + 1}</td><td class="nm">${esc(x.name)}<br><small>${esc(x.empCode)}</small></td><td class="num">${fmt1(x.payDays)}</td>${ulc ? `<td class="num">${fmt1(x.lwp)}</td>` : ''}${sal ? `<td class="num">${amt(x.salary)}</td><td class="num">${amt(x.salaryPay)}</td>` : ''}` +
     `<td class="num">${amt(x.expApproved)}</td><td class="num">${amt(x.expPaid)}</td><td class="num">${amt(x.expBalance)}</td><td class="num">${x.expPending}</td><td class="num"><b>${amt(sal ? x.total : x.expBalance)}</b></td></tr>`).join('');
@@ -3106,12 +3119,13 @@ function buildPayMx(r){
   return letterhead('MONTHLY PAYMENT MATRIX – ATTENDANCE AND EXPENSES', `<b>Month:</b> ${esc(label)}${r.partial ? ' (attendance up to today)' : ''}<br><b>Weekly off:</b> ${esc(patText(currentFirm().dayPattern || []).replace(/^weekly off /, '').replace(/^no weekly off$/, 'none'))}`,
       `<b>Staff:</b> ${r.rows.length}<br><b>Total to pay:</b> ₹ ${amt(sal ? T.total : T.bal)}${sal ? '' : ' (expenses only)'}`) +
     (r.rows.length ? `<table class="mxt" data-days="${r.days}">${h1}${h2}${body}${tot}</table>
-      <div class="small"><b>P</b> present · <b>A</b> absent · <b>L</b> leave (<b>L½</b> half day) · <b>WO</b> paid weekly off · <b>H</b> holiday${r.leaveHolFrom ? ' (approved leave from ' + esc(r.leaveHolFrom.split('-').reverse().join('-')) + ' shows as H; <b>H½</b> half-day)' : ''}${r.leaveUnpaidFrom || T.lwp ? ' · <b>LWP</b> unpaid leave (<b>LWP½</b> half day)' : ''} · <b>P*</b> worked on a paid off day · <b>Pu</b> worked on an unpaid off day (not paid) · <b>–</b> unpaid off / not on roll.
-      Pay days = P + L + L½ + WO + H + H½ + P* (+ ½ for LWP½; LWP is not paid).</div>
+      <div class="small"><b>P</b> present · <b>A</b> absent · <b>L</b> leave (<b>L½</b> half day) · <b>WO</b> paid weekly off · <b>H</b> holiday${r.leaveHolFrom ? ' (approved leave from ' + esc(r.leaveHolFrom.split('-').reverse().join('-')) + ' shows as H; <b>H½</b> half-day)' : ''}${r.leaveUnpaidFrom || T.lwp ? ' · <b>LWP</b> unpaid leave (<b>LWP½</b> half day)' : ''} · <b>P*</b> worked on a paid off day · <b>Pu</b> worked on an unpaid off day (not paid) ${nrc ? ' · <b>NR</b> attendance not required (paid)' : ''} · <b>–</b> unpaid off / not on roll.
+      Pay days = P + L + L½ + WO + H + H½ + P*${nrc ? ' + NR' : ''} (+ ½ for LWP½; LWP is not paid).</div>
       <div class="mxcap"><b>Payment summary</b>${sal ? '' : ' <small>(salary not shown)</small>'}</div>
       <table class="mxs">${sh}${sb}${st}</table>
       <div class="small">Expenses approved = Approved + Paid claims dated in the month; Balance to pay = approved but not yet marked Paid; pending and rejected claims are not included.${sal ? ' Salary for pay days = monthly salary ÷ ' + r.days + ' × pay days.' : ''}</div>`
-      : '<p>No staff found for this firm and month.</p>') + sigBlock() + genLine(true);
+      : '<p>No staff found for this firm and month.</p>') +
+    (r.leftOut && r.leftOut.n ? `<div class="small mxleft" style="color:#b00020"><b>Not included in this matrix:</b> ${r.leftOut.n} person(s) not ticked, with approved expenses of ₹ ${amt(r.leftOut.bal)} of this month still to be paid${r.leftOut.names.length ? ' (' + esc(r.leftOut.names.join(', ')) + ')' : ''}. Pay these separately or tick them in Admin → Staff.</div>` : '') + sigBlock() + genLine(true);
 }
 function buildLeaveReg(items, from, to){
   const rows = items.map((i, n) => `<tr><td>${n+1}</td><td>${esc(i.name)}<br><small>${esc(i.empCode)}</small></td><td>${esc(i.fromD)}</td><td>${esc(i.toD)}</td><td class="num">${i.days}</td>
